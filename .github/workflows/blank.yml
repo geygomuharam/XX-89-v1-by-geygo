@@ -1,0 +1,88 @@
+name: Build APK XX-89
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ekstrak proyek dari zip
+        run: |
+          ZIP=$(ls xx89_project*.zip 2>/dev/null | head -n 1)
+          test -n "$ZIP" || { echo "File zip proyek tidak ada di repo"; exit 1; }
+          unzip -q -o "$ZIP"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Siapkan proyek Android
+        working-directory: xx89_project
+        run: |
+          mkdir -p /tmp/bak
+          cp -r lib /tmp/bak/lib
+          cp pubspec.yaml /tmp/bak/pubspec.yaml
+          flutter create --platforms android -a java --project-name xx89_project --org com.xx89 .
+          rm -rf lib && cp -r /tmp/bak/lib lib
+          cp /tmp/bak/pubspec.yaml pubspec.yaml
+          rm -rf test
+          D=android/app/src/main/java/com/xx89/xx89_project
+          mkdir -p $D
+          cp android_src/*.java $D/
+          find android/app/src/main -name 'MainActivity.kt' -delete
+          python3 tools/patch_android.py
+          flutter pub get
+          dart run flutter_launcher_icons
+
+      - name: Analisis kode (menampilkan error di ringkasan)
+        working-directory: xx89_project
+        continue-on-error: true
+        run: |
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log || true
+          {
+            echo '### Hasil analisis (error saja)'
+            echo '```'
+            grep -E "error •" analyze.log || echo "tidak ada error"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build XX-89 Kontrol
+        working-directory: xx89_project
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="XX-89 Kontrol"/' android/app/src/main/AndroidManifest.xml
+          flutter build apk --release -t lib/main.dart
+          mkdir -p release
+          cp build/app/outputs/flutter-apk/app-release.apk release/XX89-Kontrol.apk
+
+      - name: Build XX-89 Anak
+        working-directory: xx89_project
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="XX-89 Anak"/' android/app/src/main/AndroidManifest.xml
+          flutter build apk --release -t lib/main_child.dart
+          cp build/app/outputs/flutter-apk/app-release.apk release/XX89-Anak.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XX89-APK
+          path: xx89_project/release/*.apk
+
+      - name: Terbitkan sebagai Release (link unduh langsung)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: XX-89 build ${{ github.run_number }}
+          files: xx89_project/release/*.apk
