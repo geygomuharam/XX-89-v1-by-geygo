@@ -30,6 +30,15 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Pulihkan cache Gradle
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Siapkan proyek Android
         working-directory: xx89_project
         run: |
@@ -45,6 +54,8 @@ jobs:
           cp android_src/*.java $D/
           find android/app/src/main -name 'MainActivity.kt' -delete
           python3 tools/patch_android.py
+          echo "systemProp.org.gradle.internal.repository.max.retries=10" >> android/gradle.properties
+          echo "systemProp.org.gradle.internal.repository.initial.backoff=2000" >> android/gradle.properties
           flutter pub get
           dart run flutter_launcher_icons
 
@@ -64,7 +75,13 @@ jobs:
         working-directory: xx89_project
         run: |
           sed -i 's/android:label="[^"]*"/android:label="XX-89 Kontrol"/' android/app/src/main/AndroidManifest.xml
-          flutter build apk --release -t lib/main.dart
+          ok=0
+          for i in 1 2 3 4 5; do
+            flutter build apk --release -t lib/main.dart && ok=1 && break
+            echo "Build gagal (percobaan $i), menunggu lalu mencoba lagi..."
+            sleep $((i * 40))
+          done
+          test "$ok" = 1
           mkdir -p release
           cp build/app/outputs/flutter-apk/app-release.apk release/XX89-Kontrol.apk
 
@@ -72,8 +89,23 @@ jobs:
         working-directory: xx89_project
         run: |
           sed -i 's/android:label="[^"]*"/android:label="XX-89 Anak"/' android/app/src/main/AndroidManifest.xml
-          flutter build apk --release -t lib/main_child.dart
+          ok=0
+          for i in 1 2 3 4 5; do
+            flutter build apk --release -t lib/main_child.dart && ok=1 && break
+            echo "Build gagal (percobaan $i), menunggu lalu mencoba lagi..."
+            sleep $((i * 40))
+          done
+          test "$ok" = 1
           cp build/app/outputs/flutter-apk/app-release.apk release/XX89-Anak.apk
+
+      - name: Simpan cache Gradle
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.run_id }}
 
       - uses: actions/upload-artifact@v4
         with:
