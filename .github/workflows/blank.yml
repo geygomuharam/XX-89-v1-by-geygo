@@ -39,6 +39,35 @@ jobs:
           key: gradle-${{ runner.os }}-${{ github.run_id }}
           restore-keys: gradle-${{ runner.os }}-
 
+      - name: Alihkan unduhan Gradle ke cermin Google (hindari error 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE_EOF'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+          beforeSettings { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      maven { url mirror }
+                      gradlePluginPortal()
+                      google()
+                  }
+              }
+          }
+
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url mirror }
+                  }
+              }
+              repositories {
+                  maven { url mirror }
+              }
+          }
+          GRADLE_EOF
+          cat ~/.gradle/init.d/mirror.gradle
+
       - name: Siapkan proyek Android
         working-directory: xx89_project
         run: |
@@ -54,8 +83,6 @@ jobs:
           cp android_src/*.java $D/
           find android/app/src/main -name 'MainActivity.kt' -delete
           python3 tools/patch_android.py
-          echo "systemProp.org.gradle.internal.repository.max.retries=10" >> android/gradle.properties
-          echo "systemProp.org.gradle.internal.repository.initial.backoff=2000" >> android/gradle.properties
           flutter pub get
           dart run flutter_launcher_icons
 
@@ -74,28 +101,48 @@ jobs:
       - name: Build XX-89 Kontrol
         working-directory: xx89_project
         run: |
+          set -o pipefail
           sed -i 's/android:label="[^"]*"/android:label="XX-89 Kontrol"/' android/app/src/main/AndroidManifest.xml
           ok=0
-          for i in 1 2 3 4 5; do
-            flutter build apk --release -t lib/main.dart && ok=1 && break
+          for i in 1 2 3; do
+            if flutter build apk --release -t lib/main.dart 2>&1 | tee build_$i.log; then ok=1; break; fi
             echo "Build gagal (percobaan $i), menunggu lalu mencoba lagi..."
-            sleep $((i * 40))
+            sleep $((i * 30))
           done
-          test "$ok" = 1
+          if [ "$ok" != 1 ]; then
+            {
+              echo '### Penyebab build Kontrol gagal (percobaan 1)'
+              echo '```'
+              grep -m1 -B3 -A15 "What went wrong" build_1.log || true
+              grep -E "Error:|error:" build_1.log | head -n 20 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           mkdir -p release
           cp build/app/outputs/flutter-apk/app-release.apk release/XX89-Kontrol.apk
 
       - name: Build XX-89 Anak
         working-directory: xx89_project
         run: |
+          set -o pipefail
           sed -i 's/android:label="[^"]*"/android:label="XX-89 Anak"/' android/app/src/main/AndroidManifest.xml
           ok=0
-          for i in 1 2 3 4 5; do
-            flutter build apk --release -t lib/main_child.dart && ok=1 && break
+          for i in 1 2 3; do
+            if flutter build apk --release -t lib/main_child.dart 2>&1 | tee buildc_$i.log; then ok=1; break; fi
             echo "Build gagal (percobaan $i), menunggu lalu mencoba lagi..."
-            sleep $((i * 40))
+            sleep $((i * 30))
           done
-          test "$ok" = 1
+          if [ "$ok" != 1 ]; then
+            {
+              echo '### Penyebab build Anak gagal (percobaan 1)'
+              echo '```'
+              grep -m1 -B3 -A15 "What went wrong" buildc_1.log || true
+              grep -E "Error:|error:" buildc_1.log | head -n 20 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           cp build/app/outputs/flutter-apk/app-release.apk release/XX89-Anak.apk
 
       - name: Simpan cache Gradle
@@ -118,3 +165,4 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: XX-89 build ${{ github.run_number }}
           files: xx89_project/release/*.apk
+          
